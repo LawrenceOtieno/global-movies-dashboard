@@ -11,5 +11,5 @@ joblib
 requests
 python-dotenv
 pinecone
-upstash-vector
+upstash-vector>=0.8.1
 psycopg[binary]
