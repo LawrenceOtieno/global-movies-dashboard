@@ -20,6 +20,13 @@ movies_bp = Blueprint("movies", __name__)
 
 # --- Connection Pooling ---
 DB_URI = os.getenv('SUPABASE_DB_URI')
+# FIX: Force SQLAlchemy to use psycopg2 regardless of the provided URL scheme
+if DB_URI:
+    if DB_URI.startswith('postgresql+psycopg://'):
+        DB_URI = DB_URI.replace('postgresql+psycopg://', 'postgresql+psycopg2://')
+    elif DB_URI.startswith('postgresql://'):
+        DB_URI = DB_URI.replace('postgresql://', 'postgresql+psycopg2://')
+
 engine = create_engine(
     DB_URI,
     pool_pre_ping=True,
