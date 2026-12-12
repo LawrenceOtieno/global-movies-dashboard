@@ -6,10 +6,7 @@ sqlalchemy
 psycopg2-binary
 pandas
 pyarrow
-scikit-learn
-joblib
 requests
 python-dotenv
 pinecone
 upstash-vector>=0.8.1
-psycopg[binary]
