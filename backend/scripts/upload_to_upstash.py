@@ -93,22 +93,12 @@ def upload_movies():
             if vid in existing:
                 continue
             vec = matrix[i].toarray().flatten().tolist()
-            
-            # Safely extract release_year and vote_count
-            release_year = df.iloc[i].get("release_year")
-            safe_year = int(release_year) if pd.notna(release_year) else 0
-            
-            votes = df.iloc[i].get("vote_count")
-            safe_votes = int(votes) if pd.notna(votes) else 0
-
             vectors.append((
                 vid,
                 vec,
                 {
                     "title": str(df.iloc[i].get("title", "")),
                     "weighted_rating": float(df.iloc[i].get("weighted_rating", 0) or 0),
-                    "release_year": safe_year,
-                    "vote_count": safe_votes,
                 },
             ))
 
