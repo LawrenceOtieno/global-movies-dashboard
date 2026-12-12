@@ -33,10 +33,7 @@ engine = create_engine(
     max_overflow=5,
     pool_timeout=30,
     pool_recycle=300,
-    connect_args={
-        "connect_timeout": 10,
-        "options": "-c statement_timeout=8000"
-    }
+    connect_args={"connect_timeout": 10}
 )
 
 upstash_index = Index(
@@ -104,25 +101,20 @@ FULL_SELECT = """
 """
 
 def find_source_movie(title: str):
-    """Fast SQL query: Tries exact match, then prefix. Avoids full table scans."""
+    """Fast SQL query: Uses exact match first to leverage the B-Tree index."""
     try:
         with engine.connect() as conn:
-            # 1. Exact match (Uses B-Tree Index instantly)
-            q_exact = text(FULL_SELECT + " WHERE title = :t LIMIT 1")
+            # 1. Exact match (Instant)
+            q_exact = text(FULL_SELECT + " WHERE LOWER(title) = LOWER(:t) LIMIT 1")
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Case-insensitive exact match
-            q_iexact = text(FULL_SELECT + " WHERE title ILIKE :t LIMIT 1")
-            row = conn.execute(q_iexact, {"t": title}).fetchone()
-            if row: return dict(row._mapping)
-
-            # 3. Starts with (Fast)
+            # 2. Starts with (Fast)
             q_prefix = text(FULL_SELECT + " WHERE title ILIKE :t || '%' LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 4. Contains (Fallback - Might be slow, but catches typos)
+            # 3. Contains (Slow fallback)
             q_contains = text(FULL_SELECT + " WHERE title ILIKE '%' || :t || '%' LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
@@ -200,6 +192,7 @@ def recommend():
             include_vectors=False,
         )
     except Exception as e:
+        print(f"UPSTASH ERROR: {e}")
         return jsonify({"error": f"Upstash query failed: {e}"}), 500
 
     matches = []
@@ -220,23 +213,17 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # FIX: Pass integer IDs directly. NEVER cast the database column.
-    ids = [int(m.id) for m in matches]
-    enrich_q = text("SELECT id, vote_count, release_year FROM movies WHERE id = ANY(:ids)")
-    with engine.connect() as conn:
-        rows = conn.execute(enrich_q, {"ids": ids}).fetchall()
-    enrich = {str(r[0]): {"vote_count": r[1], "release_year": r[2]} for r in rows}
-
+    # FIX: REMOVED THE ENRICH QUERY ENTIRELY. USE METADATA ONLY.
     return jsonify({
         "source_title": source_title,
         "source": "upstash",
         "recommendations": [
             {
-                "title": m.metadata.get("title"),
-                "year": safe_int(enrich.get(str(m.id), {}).get("release_year")),
+                "title": m.metadata.get("title", "Unknown Title"),
+                "year": safe_int(m.metadata.get("release_year") or m.metadata.get("year")),
                 "match": safe_float((m.score or 0) * 100, 1),
                 "weighted_rating": safe_float(m.metadata.get("weighted_rating"), 2),
-                "vote_count": safe_int(enrich.get(str(m.id), {}).get("vote_count")),
+                "vote_count": safe_int(m.metadata.get("vote_count")),
             }
             for m in matches
         ],

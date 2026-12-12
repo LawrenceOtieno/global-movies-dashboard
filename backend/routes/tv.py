@@ -30,10 +30,7 @@ engine = create_engine(
     max_overflow=5,
     pool_timeout=30,
     pool_recycle=300,
-    connect_args={
-        "connect_timeout": 10,
-        "options": "-c statement_timeout=8000"
-    }
+    connect_args={"connect_timeout": 10}
 )
 
 pc = Pinecone(api_key=os.getenv('PINECONE_API_KEY'))
@@ -92,26 +89,21 @@ print(f"  Loaded TV analytics in {time.time() - _t0:.2f}s")
 
 # ---------- Source show lookup ----------
 def find_source_show(title: str):
-    """Fast SQL query: Tries exact match, then prefix."""
+    """Fast SQL query: Uses exact match first to leverage the B-Tree index."""
     try:
         with engine.connect() as conn:
             # 1. Exact match
-            q_exact = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE name = :t LIMIT 1")
+            q_exact = text("SELECT id, name FROM tv_shows WHERE LOWER(name) = LOWER(:t) LIMIT 1")
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Case-insensitive exact
-            q_iexact = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE name ILIKE :t LIMIT 1")
-            row = conn.execute(q_iexact, {"t": title}).fetchone()
-            if row: return dict(row._mapping)
-
-            # 3. Starts with
-            q_prefix = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE name ILIKE :t || '%' LIMIT 1")
+            # 2. Starts with
+            q_prefix = text("SELECT id, name FROM tv_shows WHERE name ILIKE :t || '%' LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 4. Contains
-            q_contains = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE name ILIKE '%' || :t || '%' LIMIT 1")
+            # 3. Contains
+            q_contains = text("SELECT id, name FROM tv_shows WHERE name ILIKE '%' || :t || '%' LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
@@ -185,6 +177,7 @@ def recommend():
             include_metadata=True,
         )
     except Exception as e:
+        print(f"PINECONE ERROR: {e}")
         return jsonify({"error": f"Pinecone query failed: {e}"}), 500
 
     matches = [m for m in res.get("matches", []) if str(m["id"]) != str(source_id)]
@@ -199,23 +192,17 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # FIX: Pass integer IDs directly. NEVER cast the database column.
-    ids = [int(m["id"]) for m in matches]
-    enrich_q = text("SELECT id, vote_count, first_air_year FROM tv_shows WHERE id = ANY(:ids)")
-    with engine.connect() as conn:
-        rows = conn.execute(enrich_q, {"ids": ids}).fetchall()
-    enrich = {str(r[0]): {"vote_count": r[1], "first_air_year": r[2]} for r in rows}
-
+    # FIX: REMOVED THE ENRICH QUERY ENTIRELY. USE METADATA ONLY.
     return jsonify({
         "source_title": source_title,
         "source": "pinecone",
         "recommendations": [
             {
-                "name": m["metadata"].get("title"),
-                "year": safe_int(enrich.get(str(m["id"]), {}).get("first_air_year")),
+                "name": m["metadata"].get("title", "Unknown Title"),
+                "year": safe_int(m["metadata"].get("first_air_year") or m["metadata"].get("year")),
                 "match": safe_float(m["score"] * 100, 1),
                 "weighted_rating": safe_float(m["metadata"].get("weighted_rating"), 2),
-                "vote_count": safe_int(enrich.get(str(m["id"]), {}).get("vote_count")),
+                "vote_count": safe_int(m["metadata"].get("vote_count")),
             }
             for m in matches
         ],
