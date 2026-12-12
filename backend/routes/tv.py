@@ -30,7 +30,10 @@ engine = create_engine(
     max_overflow=5,
     pool_timeout=30,
     pool_recycle=300,
-    connect_args={"connect_timeout": 30}
+    connect_args={
+        "connect_timeout": 10,
+        "options": "-c statement_timeout=8000"
+    }
 )
 
 pc = Pinecone(api_key=os.getenv('PINECONE_API_KEY'))
@@ -89,21 +92,26 @@ print(f"  Loaded TV analytics in {time.time() - _t0:.2f}s")
 
 # ---------- Source show lookup ----------
 def find_source_show(title: str):
-    """Fast SQL query: Tries exact match, then prefix, then contains."""
+    """Fast SQL query: Tries exact match, then prefix."""
     try:
         with engine.connect() as conn:
             # 1. Exact match
-            q_exact = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) = LOWER(:t) LIMIT 1")
+            q_exact = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE name = :t LIMIT 1")
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Starts with
-            q_prefix = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE LOWER(:t) || '%' ORDER BY LENGTH(vote_count::text) DESC, vote_count::text DESC LIMIT 1")
+            # 2. Case-insensitive exact
+            q_iexact = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE name ILIKE :t LIMIT 1")
+            row = conn.execute(q_iexact, {"t": title}).fetchone()
+            if row: return dict(row._mapping)
+
+            # 3. Starts with
+            q_prefix = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE name ILIKE :t || '%' LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 3. Contains
-            q_contains = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE '%' || LOWER(:t) || '%' ORDER BY LENGTH(vote_count::text) DESC, vote_count::text DESC LIMIT 1")
+            # 4. Contains
+            q_contains = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE name ILIKE '%' || :t || '%' LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
@@ -191,8 +199,8 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # FIX: Pass strings to ANY() and remove ::bigint
-    ids = [str(m["id"]) for m in matches]
+    # FIX: Pass integer IDs directly. NEVER cast the database column.
+    ids = [int(m["id"]) for m in matches]
     enrich_q = text("SELECT id, vote_count, first_air_year FROM tv_shows WHERE id = ANY(:ids)")
     with engine.connect() as conn:
         rows = conn.execute(enrich_q, {"ids": ids}).fetchall()

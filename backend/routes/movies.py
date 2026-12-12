@@ -33,7 +33,10 @@ engine = create_engine(
     max_overflow=5,
     pool_timeout=30,
     pool_recycle=300,
-    connect_args={"connect_timeout": 30}
+    connect_args={
+        "connect_timeout": 10,
+        "options": "-c statement_timeout=8000"
+    }
 )
 
 upstash_index = Index(
@@ -101,21 +104,26 @@ FULL_SELECT = """
 """
 
 def find_source_movie(title: str):
-    """Fast SQL query: Tries exact match, then prefix, then contains."""
+    """Fast SQL query: Tries exact match, then prefix. Avoids full table scans."""
     try:
         with engine.connect() as conn:
-            # 1. Exact match (Instant)
-            q_exact = text(FULL_SELECT + " WHERE LOWER(title) = LOWER(:t) LIMIT 1")
+            # 1. Exact match (Uses B-Tree Index instantly)
+            q_exact = text(FULL_SELECT + " WHERE title = :t LIMIT 1")
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Starts with (Fast) - Safe string casting for vote_count
-            q_prefix = text(FULL_SELECT + " WHERE LOWER(title) LIKE LOWER(:t) || '%' ORDER BY LENGTH(vote_count::text) DESC, vote_count::text DESC LIMIT 1")
+            # 2. Case-insensitive exact match
+            q_iexact = text(FULL_SELECT + " WHERE title ILIKE :t LIMIT 1")
+            row = conn.execute(q_iexact, {"t": title}).fetchone()
+            if row: return dict(row._mapping)
+
+            # 3. Starts with (Fast)
+            q_prefix = text(FULL_SELECT + " WHERE title ILIKE :t || '%' LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 3. Contains (Slow, but safe fallback)
-            q_contains = text(FULL_SELECT + " WHERE LOWER(title) LIKE '%' || LOWER(:t) || '%' ORDER BY LENGTH(vote_count::text) DESC, vote_count::text DESC LIMIT 1")
+            # 4. Contains (Fallback - Might be slow, but catches typos)
+            q_contains = text(FULL_SELECT + " WHERE title ILIKE '%' || :t || '%' LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
@@ -212,8 +220,8 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # FIX: Pass strings to ANY() and remove ::bigint
-    ids = [str(m.id) for m in matches]
+    # FIX: Pass integer IDs directly. NEVER cast the database column.
+    ids = [int(m.id) for m in matches]
     enrich_q = text("SELECT id, vote_count, release_year FROM movies WHERE id = ANY(:ids)")
     with engine.connect() as conn:
         rows = conn.execute(enrich_q, {"ids": ids}).fetchall()
