@@ -97,13 +97,13 @@ def find_source_show(title: str):
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Starts with - Simplified ORDER BY
-            q_prefix = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE LOWER(:t) || '%' ORDER BY NULLIF(REPLACE(vote_count, ',', ''), '')::int DESC NULLS LAST LIMIT 1")
+            # 2. Starts with
+            q_prefix = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE LOWER(:t) || '%' ORDER BY LENGTH(vote_count::text) DESC, vote_count::text DESC LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
             # 3. Contains
-            q_contains = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE '%' || LOWER(:t) || '%' ORDER BY NULLIF(REPLACE(vote_count, ',', ''), '')::int DESC NULLS LAST LIMIT 1")
+            q_contains = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE '%' || LOWER(:t) || '%' ORDER BY LENGTH(vote_count::text) DESC, vote_count::text DESC LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             

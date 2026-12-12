@@ -109,13 +109,13 @@ def find_source_movie(title: str):
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Starts with (Fast) - Simplified ORDER BY to avoid regex scanning
-            q_prefix = text(FULL_SELECT + " WHERE LOWER(title) LIKE LOWER(:t) || '%' ORDER BY NULLIF(REPLACE(vote_count, ',', ''), '')::int DESC NULLS LAST LIMIT 1")
+            # 2. Starts with (Fast) - Safe string casting for vote_count
+            q_prefix = text(FULL_SELECT + " WHERE LOWER(title) LIKE LOWER(:t) || '%' ORDER BY LENGTH(vote_count::text) DESC, vote_count::text DESC LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
             # 3. Contains (Slow, but safe fallback)
-            q_contains = text(FULL_SELECT + " WHERE LOWER(title) LIKE '%' || LOWER(:t) || '%' ORDER BY NULLIF(REPLACE(vote_count, ',', ''), '')::int DESC NULLS LAST LIMIT 1")
+            q_contains = text(FULL_SELECT + " WHERE LOWER(title) LIKE '%' || LOWER(:t) || '%' ORDER BY LENGTH(vote_count::text) DESC, vote_count::text DESC LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
