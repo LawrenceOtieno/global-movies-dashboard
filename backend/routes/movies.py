@@ -20,7 +20,6 @@ movies_bp = Blueprint("movies", __name__)
 
 # --- Connection Pooling ---
 DB_URI = os.getenv('SUPABASE_DB_URI')
-# FIX: Force SQLAlchemy to use psycopg2 regardless of the provided URL scheme
 if DB_URI:
     if DB_URI.startswith('postgresql+psycopg://'):
         DB_URI = DB_URI.replace('postgresql+psycopg://', 'postgresql+psycopg2://')
@@ -102,23 +101,24 @@ FULL_SELECT = """
 """
 
 def find_source_movie(title: str):
-    """Fast SQL query to find the movie. Removes heavy CAST operations."""
-    q = text(FULL_SELECT + """
-        WHERE title ILIKE :t
-        ORDER BY 
-            CASE 
-                WHEN LOWER(title) = LOWER(:t) THEN 1
-                WHEN LOWER(title) LIKE LOWER(:t) || '%' THEN 2
-                ELSE 3
-            END,
-            vote_count DESC NULLS LAST
-        LIMIT 1
-    """)
+    """Fast SQL query: Tries exact match, then prefix, then contains."""
     try:
         with engine.connect() as conn:
-            row = conn.execute(q, {"t": f"%{title}%"}).fetchone()
-        if row:
-            return dict(row._mapping)
+            # 1. Exact match (Instant)
+            q_exact = text(FULL_SELECT + " WHERE LOWER(title) = LOWER(:t) LIMIT 1")
+            row = conn.execute(q_exact, {"t": title}).fetchone()
+            if row: return dict(row._mapping)
+            
+            # 2. Starts with (Fast)
+            q_prefix = text(FULL_SELECT + " WHERE LOWER(title) LIKE LOWER(:t) || '%' ORDER BY NULLIF(regexp_replace(vote_count::text, '\\D', '', 'g'), '')::numeric DESC NULLS LAST LIMIT 1")
+            row = conn.execute(q_prefix, {"t": title}).fetchone()
+            if row: return dict(row._mapping)
+            
+            # 3. Contains (Slow, but safe fallback)
+            q_contains = text(FULL_SELECT + " WHERE LOWER(title) LIKE '%' || LOWER(:t) || '%' ORDER BY NULLIF(regexp_replace(vote_count::text, '\\D', '', 'g'), '')::numeric DESC NULLS LAST LIMIT 1")
+            row = conn.execute(q_contains, {"t": title}).fetchone()
+            if row: return dict(row._mapping)
+            
     except Exception as e:
         print(f"SQL Error searching for movie: {e}")
         
@@ -185,7 +185,6 @@ def recommend():
     source_id = source_row["id"]
 
     try:
-        # Query Upstash directly by ID (Fast & No Vectorizer needed!)
         res = upstash_index.query(
             id=str(source_id),
             top_k=n + 1,
