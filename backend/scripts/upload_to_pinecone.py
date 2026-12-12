@@ -29,7 +29,7 @@ def build_soup_tv(row) -> str:
     return f"{genres} {genres} {genres} {created_by} {network} {company} {language}"
 
 
-def upload(parquet_file, vectorizer_file, index_name, label, build_soup, name_col):
+def upload(parquet_file, vectorizer_file, index_name, label, build_soup, name_col, year_col):
     print(f"\n=== Uploading {label} ===")
     df = pd.read_parquet(os.path.join(BACKEND, parquet_file))
     vectorizer = joblib.load(os.path.join(BACKEND, vectorizer_file))
@@ -55,12 +55,22 @@ def upload(parquet_file, vectorizer_file, index_name, label, build_soup, name_co
         for i in range(start, end):
             vec = matrix[i].toarray().flatten().tolist()
             title = str(df.iloc[i].get(name_col, ""))
+            
+            # Safely extract year and votes
+            year_val = df.iloc[i].get(year_col)
+            safe_year = int(year_val) if pd.notna(year_val) else 0
+            
+            votes_val = df.iloc[i].get("vote_count")
+            safe_votes = int(votes_val) if pd.notna(votes_val) else 0
+
             vectors.append({
                 "id": str(int(df.iloc[i]["id"])),
                 "values": vec,
                 "metadata": {
                     "title": title,
                     "weighted_rating": float(df.iloc[i].get("weighted_rating", 0) or 0),
+                    "vote_count": safe_votes,
+                    year_col: safe_year,
                 },
             })
         index.upsert(vectors=vectors)
@@ -70,7 +80,7 @@ def upload(parquet_file, vectorizer_file, index_name, label, build_soup, name_co
 
 
 if __name__ == "__main__":
-    # Movies: use 'title'
+    # Movies: use 'title' and 'release_year'
     upload(
         'global_movies.parquet',
         'tfidf_vectorizer.pkl',
@@ -78,8 +88,9 @@ if __name__ == "__main__":
         'movies',
         build_soup_movie,
         'title',
+        'release_year'
     )
-    # TV: use 'name'
+    # TV: use 'name' and 'first_air_year'
     upload(
         'global_tv_shows.parquet',
         'tv_tfidf_vectorizer.pkl',
@@ -87,5 +98,6 @@ if __name__ == "__main__":
         'tv',
         build_soup_tv,
         'name',
+        'first_air_year'
     )
     print("\n🎉 All vectors uploaded!")
