@@ -109,13 +109,13 @@ def find_source_movie(title: str):
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Starts with (Fast)
-            q_prefix = text(FULL_SELECT + " WHERE LOWER(title) LIKE LOWER(:t) || '%' ORDER BY NULLIF(regexp_replace(vote_count::text, '\\D', '', 'g'), '')::numeric DESC NULLS LAST LIMIT 1")
+            # 2. Starts with (Fast) - Simplified ORDER BY to avoid regex scanning
+            q_prefix = text(FULL_SELECT + " WHERE LOWER(title) LIKE LOWER(:t) || '%' ORDER BY NULLIF(REPLACE(vote_count, ',', ''), '')::int DESC NULLS LAST LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
             # 3. Contains (Slow, but safe fallback)
-            q_contains = text(FULL_SELECT + " WHERE LOWER(title) LIKE '%' || LOWER(:t) || '%' ORDER BY NULLIF(regexp_replace(vote_count::text, '\\D', '', 'g'), '')::numeric DESC NULLS LAST LIMIT 1")
+            q_contains = text(FULL_SELECT + " WHERE LOWER(title) LIKE '%' || LOWER(:t) || '%' ORDER BY NULLIF(REPLACE(vote_count, ',', ''), '')::int DESC NULLS LAST LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
@@ -212,8 +212,9 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    ids = [int(m.id) for m in matches]
-    enrich_q = text("SELECT id, vote_count, release_year FROM movies WHERE id::bigint = ANY(:ids)")
+    # FIX: Pass strings to ANY() and remove ::bigint
+    ids = [str(m.id) for m in matches]
+    enrich_q = text("SELECT id, vote_count, release_year FROM movies WHERE id = ANY(:ids)")
     with engine.connect() as conn:
         rows = conn.execute(enrich_q, {"ids": ids}).fetchall()
     enrich = {str(r[0]): {"vote_count": r[1], "release_year": r[2]} for r in rows}

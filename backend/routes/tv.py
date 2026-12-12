@@ -97,13 +97,13 @@ def find_source_show(title: str):
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Starts with
-            q_prefix = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE LOWER(:t) || '%' ORDER BY NULLIF(regexp_replace(vote_count::text, '\\D', '', 'g'), '')::numeric DESC NULLS LAST LIMIT 1")
+            # 2. Starts with - Simplified ORDER BY
+            q_prefix = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE LOWER(:t) || '%' ORDER BY NULLIF(REPLACE(vote_count, ',', ''), '')::int DESC NULLS LAST LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
             # 3. Contains
-            q_contains = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE '%' || LOWER(:t) || '%' ORDER BY NULLIF(regexp_replace(vote_count::text, '\\D', '', 'g'), '')::numeric DESC NULLS LAST LIMIT 1")
+            q_contains = text("SELECT id, name, genres, created_by, primary_network, primary_production_company, original_language, vote_count, first_air_year FROM tv_shows WHERE LOWER(name) LIKE '%' || LOWER(:t) || '%' ORDER BY NULLIF(REPLACE(vote_count, ',', ''), '')::int DESC NULLS LAST LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
@@ -172,14 +172,14 @@ def recommend():
 
     try:
         res = tv_index.query(
-            id=str(int(source_id)),
+            id=str(source_id),
             top_k=n + 1,
             include_metadata=True,
         )
     except Exception as e:
         return jsonify({"error": f"Pinecone query failed: {e}"}), 500
 
-    matches = [m for m in res.get("matches", []) if str(m["id"]) != str(int(source_id))]
+    matches = [m for m in res.get("matches", []) if str(m["id"]) != str(source_id)]
     matches = [m for m in matches if m["score"] >= MIN_SIMILARITY]
     matches = matches[:n]
 
@@ -191,8 +191,9 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    ids = [int(m["id"]) for m in matches]
-    enrich_q = text("SELECT id, vote_count, first_air_year FROM tv_shows WHERE id::bigint = ANY(:ids)")
+    # FIX: Pass strings to ANY() and remove ::bigint
+    ids = [str(m["id"]) for m in matches]
+    enrich_q = text("SELECT id, vote_count, first_air_year FROM tv_shows WHERE id = ANY(:ids)")
     with engine.connect() as conn:
         rows = conn.execute(enrich_q, {"ids": ids}).fetchall()
     enrich = {str(r[0]): {"vote_count": r[1], "first_air_year": r[2]} for r in rows}
