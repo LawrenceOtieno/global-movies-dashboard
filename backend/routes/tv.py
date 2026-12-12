@@ -192,17 +192,17 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # FIX: REMOVED THE ENRICH QUERY ENTIRELY. USE METADATA ONLY.
+    # ADDED `or 0` TO PREVENT REACT FRONTEND NULL CRASHES
     return jsonify({
         "source_title": source_title,
         "source": "pinecone",
         "recommendations": [
             {
                 "name": m["metadata"].get("title", "Unknown Title"),
-                "year": safe_int(m["metadata"].get("first_air_year") or m["metadata"].get("year")),
-                "match": safe_float(m["score"] * 100, 1),
-                "weighted_rating": safe_float(m["metadata"].get("weighted_rating"), 2),
-                "vote_count": safe_int(m["metadata"].get("vote_count")),
+                "year": safe_int(m["metadata"].get("first_air_year") or m["metadata"].get("year")) or 0,
+                "match": safe_float(m["score"] * 100, 1) or 0,
+                "weighted_rating": safe_float(m["metadata"].get("weighted_rating"), 2) or 0,
+                "vote_count": safe_int(m["metadata"].get("vote_count")) or 0,
             }
             for m in matches
         ],

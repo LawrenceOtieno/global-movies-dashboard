@@ -185,7 +185,7 @@ def recommend():
     source_id = source_row["id"]
 
     try:
-        # FIX: Fetch the vector first, then query!
+        # Fetch the vector first, then query!
         fetch_res = upstash_index.fetch([str(source_id)], include_vectors=True)
         if not fetch_res:
             return jsonify({"error": "Source movie vector not found in Upstash."}), 404
@@ -220,16 +220,17 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
+    # ADDED `or 0` TO PREVENT REACT FRONTEND NULL CRASHES
     return jsonify({
         "source_title": source_title,
         "source": "upstash",
         "recommendations": [
             {
                 "title": m.metadata.get("title", "Unknown Title"),
-                "year": safe_int(m.metadata.get("release_year") or m.metadata.get("year")),
-                "match": safe_float((m.score or 0) * 100, 1),
-                "weighted_rating": safe_float(m.metadata.get("weighted_rating"), 2),
-                "vote_count": safe_int(m.metadata.get("vote_count")),
+                "year": safe_int(m.metadata.get("release_year") or m.metadata.get("year")) or 0,
+                "match": safe_float((m.score or 0) * 100, 1) or 0,
+                "weighted_rating": safe_float(m.metadata.get("weighted_rating"), 2) or 0,
+                "vote_count": safe_int(m.metadata.get("vote_count")) or 0,
             }
             for m in matches
         ],
