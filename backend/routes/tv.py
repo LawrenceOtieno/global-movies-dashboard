@@ -7,7 +7,7 @@ import os
 import time
 
 from flask import Blueprint, jsonify, request
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, bindparam
 from dotenv import load_dotenv
 from pinecone import Pinecone
 
@@ -192,17 +192,27 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # ADDED `or 0` TO PREVENT REACT FRONTEND NULL CRASHES
+    # FETCH REAL VOTE COUNTS AND YEARS FROM SUPABASE
+    ids = [int(m["id"]) for m in matches]
+    enrich = {}
+    try:
+        enrich_q = text("SELECT id, vote_count, first_air_year FROM tv_shows WHERE id IN :ids").bindparams(bindparam("ids", expanding=True))
+        with engine.connect() as conn:
+            rows = conn.execute(enrich_q, {"ids": ids}).fetchall()
+        enrich = {str(r[0]): {"vote_count": r[1], "first_air_year": r[2]} for r in rows}
+    except Exception as e:
+        print(f"Enrich query failed (falling back to 0s): {e}")
+
     return jsonify({
         "source_title": source_title,
         "source": "pinecone",
         "recommendations": [
             {
                 "name": m["metadata"].get("title", "Unknown Title"),
-                "year": safe_int(m["metadata"].get("first_air_year") or m["metadata"].get("year")) or 0,
+                "year": safe_int(enrich.get(str(m["id"]), {}).get("first_air_year")) or 0,
                 "match": safe_float(m["score"] * 100, 1) or 0,
                 "weighted_rating": safe_float(m["metadata"].get("weighted_rating"), 2) or 0,
-                "vote_count": safe_int(m["metadata"].get("vote_count")) or 0,
+                "vote_count": safe_int(enrich.get(str(m["id"]), {}).get("vote_count")) or 0,
             }
             for m in matches
         ],

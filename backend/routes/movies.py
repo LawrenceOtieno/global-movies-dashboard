@@ -8,7 +8,7 @@ import time
 
 import requests
 from flask import Blueprint, jsonify, request
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, bindparam
 from dotenv import load_dotenv
 from upstash_vector import Index
 
@@ -220,17 +220,28 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # ADDED `or 0` TO PREVENT REACT FRONTEND NULL CRASHES
+    # FETCH REAL VOTE COUNTS AND YEARS FROM SUPABASE
+    ids = [int(m.id) for m in matches]
+    enrich = {}
+    try:
+        # Using IN with expanding bindparam is extremely fast and safe
+        enrich_q = text("SELECT id, vote_count, release_year FROM movies WHERE id IN :ids").bindparams(bindparam("ids", expanding=True))
+        with engine.connect() as conn:
+            rows = conn.execute(enrich_q, {"ids": ids}).fetchall()
+        enrich = {str(r[0]): {"vote_count": r[1], "release_year": r[2]} for r in rows}
+    except Exception as e:
+        print(f"Enrich query failed (falling back to 0s): {e}")
+
     return jsonify({
         "source_title": source_title,
         "source": "upstash",
         "recommendations": [
             {
                 "title": m.metadata.get("title", "Unknown Title"),
-                "year": safe_int(m.metadata.get("release_year") or m.metadata.get("year")) or 0,
+                "year": safe_int(enrich.get(str(m.id), {}).get("release_year")) or 0,
                 "match": safe_float((m.score or 0) * 100, 1) or 0,
                 "weighted_rating": safe_float(m.metadata.get("weighted_rating"), 2) or 0,
-                "vote_count": safe_int(m.metadata.get("vote_count")) or 0,
+                "vote_count": safe_int(enrich.get(str(m.id), {}).get("vote_count")) or 0,
             }
             for m in matches
         ],
