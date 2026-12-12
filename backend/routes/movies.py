@@ -101,7 +101,7 @@ FULL_SELECT = """
 """
 
 def find_source_movie(title: str):
-    """Fast SQL query: Uses exact match first to leverage the B-Tree index."""
+    """Fast SQL query: Tries exact match, then prefix."""
     try:
         with engine.connect() as conn:
             # 1. Exact match (Instant)
@@ -109,12 +109,12 @@ def find_source_movie(title: str):
             row = conn.execute(q_exact, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 2. Starts with (Fast)
+            # 2. Starts with
             q_prefix = text(FULL_SELECT + " WHERE title ILIKE :t || '%' LIMIT 1")
             row = conn.execute(q_prefix, {"t": title}).fetchone()
             if row: return dict(row._mapping)
             
-            # 3. Contains (Slow fallback)
+            # 3. Contains
             q_contains = text(FULL_SELECT + " WHERE title ILIKE '%' || :t || '%' LIMIT 1")
             row = conn.execute(q_contains, {"t": title}).fetchone()
             if row: return dict(row._mapping)
@@ -185,8 +185,15 @@ def recommend():
     source_id = source_row["id"]
 
     try:
+        # FIX: Fetch the vector first, then query!
+        fetch_res = upstash_index.fetch([str(source_id)], include_vectors=True)
+        if not fetch_res:
+            return jsonify({"error": "Source movie vector not found in Upstash."}), 404
+        
+        source_vector = fetch_res[0].vector
+        
         res = upstash_index.query(
-            id=str(source_id),
+            vector=source_vector,
             top_k=n + 1,
             include_metadata=True,
             include_vectors=False,
@@ -213,7 +220,6 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # FIX: REMOVED THE ENRICH QUERY ENTIRELY. USE METADATA ONLY.
     return jsonify({
         "source_title": source_title,
         "source": "upstash",
