@@ -53,7 +53,10 @@ def safe_int(v):
     try:
         if v != v: return None
     except Exception: pass
-    try: return int(float(v))
+    try:
+        if isinstance(v, str):
+            v = v.replace(',', '').strip()
+        return int(float(v))
     except (ValueError, TypeError): return None
 
 
@@ -63,6 +66,8 @@ def safe_float(v, ndigits=None):
         if v != v: return None
     except Exception: pass
     try:
+        if isinstance(v, str):
+            v = v.replace(',', '').strip()
         f = float(v)
         return round(f, ndigits) if ndigits is not None else f
     except (ValueError, TypeError): return None
@@ -220,11 +225,10 @@ def recommend():
             "accuracy_note": "No close match found."
         })
 
-    # FETCH REAL VOTE COUNTS AND YEARS FROM SUPABASE
-    ids = [int(m.id) for m in matches]
+    # FETCH REAL VOTE COUNTS AND YEARS FROM SUPABASE (IDs are TEXT columns!)
+    ids = [str(m.id) for m in matches]
     enrich = {}
     try:
-        # Using IN with expanding bindparam is extremely fast and safe
         enrich_q = text("SELECT id, vote_count, release_year FROM movies WHERE id IN :ids").bindparams(bindparam("ids", expanding=True))
         with engine.connect() as conn:
             rows = conn.execute(enrich_q, {"ids": ids}).fetchall()
